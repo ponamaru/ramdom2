@@ -1,0 +1,271 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>文字レベルランダムチャットボット</title>
+  <style>
+    :root {
+      --bg: #f6f7fb;
+      --card: #ffffff;
+      --border: #e5e7eb;
+      --text: #111827;
+      --muted: #6b7280;
+      --primary: #2563eb;
+      --primary-weak: #dbeafe;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: system-ui, -apple-system, Segoe UI, Roboto, "Noto Sans JP", sans-serif;
+      max-width: 720px;
+      margin: 32px auto;
+      padding: 16px;
+      background-color: var(--bg);
+      color: var(--text);
+    }
+    h1 { font-size: 20px; margin: 0 0 12px; }
+    .desc { color: var(--muted); font-size: 14px; margin-bottom: 16px; }
+
+    .panel {
+      background: var(--card);
+      border: 1px solid var(--border);
+      border-radius: 14px;
+      padding: 14px;
+      box-shadow: 0 2px 8px rgba(0,0,0,0.04);
+    }
+
+    #chat {
+      border: 1px solid var(--border);
+      padding: 12px;
+      height: 360px;
+      overflow-y: auto;
+      background-color: #fff;
+      border-radius: 10px;
+    }
+    .msg { margin: 8px 0; display: flex; gap: 8px; align-items: flex-start; }
+    .msg .bubble {
+      padding: 10px 12px;
+      border-radius: 12px;
+      max-width: 80%;
+      border: 1px solid var(--border);
+      word-break: break-word;
+      white-space: pre-wrap;
+    }
+    .msg.user .bubble { background: var(--primary-weak); border-color: #bfdbfe; }
+    .msg.bot .bubble { background: #f9fafb; }
+    .avatar {
+      width: 28px; height: 28px; border-radius: 50%; flex: none; display: grid; place-items: center;
+      font-weight: 700; font-size: 12px;
+    }
+    .avatar.user { background: #dbeafe; color: #1e40af; }
+    .avatar.bot { background: #e5e7eb; color: #111827; }
+
+    .row { display: flex; gap: 8px; margin-top: 10px; }
+    input[type="text"] {
+      flex: 1;
+      padding: 12px;
+      font-size: 16px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      outline: none;
+    }
+    input[type="text"]:focus { border-color: var(--primary); box-shadow: 0 0 0 3px rgba(37,99,235,0.15); }
+    button {
+      padding: 10px 14px;
+      font-size: 14px;
+      border-radius: 10px;
+      border: 1px solid var(--border);
+      background: #fff;
+      cursor: pointer;
+    }
+    button.primary { background: var(--primary); color: #fff; border-color: var(--primary); }
+    .meta { font-size: 12px; color: var(--muted); margin-top: 10px; }
+    .kbd { font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace; background: #eee; border-radius: 6px; padding: 1px 6px; }
+  </style>
+</head>
+<body>
+
+  <h1>文字レベルランダムチャットボット</h1>
+  <p class="desc">誤字・表記揺れに強い <strong>編集距離</strong> と <strong>日本語正規化</strong> を使い、返事は文字単位でランダムに組み合わせます。</p>
+
+  <div class="panel">
+    <div id="chat" aria-live="polite" aria-label="チャットログ"></div>
+
+    <div class="row">
+      <input type="text" id="userInput" placeholder="ここに入力（例：こんにちわ）" autocomplete="off" />
+      <button id="sendBtn" class="primary">送信</button>
+      <button id="resetBtn">学習データリセット</button>
+    </div>
+
+    <div class="meta">Enterで送信 / 初見の発話は学習プロンプトが出ます。閾値は <span class="kbd" id="threshView">0.60</span> です。</div>
+  </div>
+<div id="cs"></div>
+<script>
+const STORAGE_KEY = "memory-v2";
+
+// 既存ストレージをロード
+let memory = JSON.parse(localStorage.getItem(STORAGE_KEY)) || [
+  { input: "こんにちは", norm: "こんにちは", replies: ["こんにちは！", "やあ！","こんにちは。","こんにちは、元気ですか？","こんにちは、今日はいい天気ですね。","こんにちは、いい日ですね。","こんにちは、お会いできてうれしいです。"] },
+  { input: "こんばんは", norm: "こんばんは", replies: ["こんばんは。", "こんばんは。星はきれいですか？"] },
+  { input: "元気ですか", norm: "元気ですか", replies: ["元気ですよ！", "まあまあです"] },
+  { input: "これ、やってくれる？", norm: "これ、やってくれる？", replies: ["もちろんです。お任せください。", "はい、任せてください。"] }
+];
+
+// ---- 外部JSONを読み込んで追加 ----
+fetch("tatoeba_memory.json")
+  .then(res => res.json())
+  .then(data => {
+    memory = memory.concat(data);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(memory));
+    console.log("学習データ追加完了 (JSON)", memory.length);
+  })
+  .catch(err => console.error("読み込み失敗", err));
+
+// ---- Tatoeba APIを呼び出して追加 ----
+fetch("https://tatoeba.org/en/api_v0/search?query=hello&from=eng&to=und")
+  .then(res => res.json())
+  .then(json => {
+    const data = json.results.map(r => ({
+      input: r.text,
+      norm: r.text.toLowerCase().replace(/[.,!?]/g,""),
+      replies: [r.text]
+    }));
+    memory = memory.concat(data);
+    localStorage.setItem(STORAGE_KEY, JSON.stringify(memory));
+    console.log("学習データ追加完了 (API)", memory.length);
+  })
+  .catch(err => console.error("API読み込み失敗", err));
+
+const SIMILARITY_THRESHOLD = 0.60;
+document.getElementById('threshView').textContent = SIMILARITY_THRESHOLD.toFixed(2);
+
+// 日本語正規化
+function toHiragana(str) { return str.replace(/[ァ-ン]/g, s => String.fromCharCode(s.charCodeAt(0) - 0x60)); }
+function zenkakuToHankaku(str) { return str.replace(/[！-～]/g, s => String.fromCharCode(s.charCodeAt(0) - 0xFEE0)); }
+function normalizeJa(str) {
+  if (!str) return "";
+  let s = str.normalize('NFKC').trim().toLowerCase();
+  s = zenkakuToHankaku(s);
+  s = toHiragana(s);
+  s = s.replace(/[\s、。,.!?！？〜~・:：;；\-―_]/g, "");
+  return s;
+}
+
+// レーベンシュタイン距離
+function levenshtein(a, b) {
+  const m = a.length, n = b.length;
+  if (m===0) return n;
+  if (n===0) return m;
+  const dp = Array.from({ length: m + 1 }, () => new Uint16Array(n + 1));
+  for (let i=0;i<=m;i++) dp[i][0]=i;
+  for (let j=0;j<=n;j++) dp[0][j]=j;
+  for (let i=1;i<=m;i++){
+    const ai = a.charCodeAt(i-1);
+    for (let j=1;j<=n;j++){
+      const cost = ai===b.charCodeAt(j-1)?0:1;
+      dp[i][j] = Math.min(dp[i-1][j]+1, dp[i][j-1]+1, dp[i-1][j-1]+cost);
+    }
+  }
+  return dp[m][n];
+}
+
+function similarity(a,b){
+  if(!a&&!b) return 1;
+  if(!a||!b) return 0;
+  let score = 1 - levenshtein(a,b)/Math.max(a.length,b.length);
+  const tailA=a.slice(-1), tailB=b.slice(-1);
+  if((tailA==='は'&&tailB==='わ')||(tailA==='わ'&&tailB==='は')) score=Math.min(1, score+0.08);
+  return score;
+}
+
+// 文字レベルランダム返事
+function respond(rawInput){
+  if(memory.length===0) return "まだ学習していません…";
+  const normIn = normalizeJa(rawInput);
+  let best={score:0, item:null};
+  for(const item of memory){
+    const s=similarity(normIn, item.norm||normalizeJa(item.input));
+    if(s>best.score) best={score:s, item};
+  }
+
+  if(best.item && best.score >= SIMILARITY_THRESHOLD && best.item.replies.length>0){
+    const allChars = best.item.replies.join("").split("");
+    let reply = "";
+    const len = Math.min(10, allChars.length);
+    for(let i=0;i<len;i++){
+      reply += allChars[Math.floor(Math.random()*allChars.length)];
+    }
+    return reply;
+  }
+  return "まだ学習していません…";
+}
+
+// 学習
+function learn(rawInput, reply){
+  const normIn = normalizeJa(rawInput);
+  const exist = memory.find(item => (item.norm||normalizeJa(item.input))===normIn);
+  if(exist){
+    if(!exist.replies.includes(reply)) exist.replies.push(reply);
+  } else {
+    memory.push({input: rawInput, norm: normIn, replies:[reply]});
+  }
+  localStorage.setItem(STORAGE_KEY, JSON.stringify(memory));
+}
+
+// UI
+const chat = document.getElementById("chat");
+const userInput = document.getElementById("userInput");
+const sendBtn = document.getElementById("sendBtn");
+const resetBtn = document.getElementById("resetBtn");
+
+function addMessage(text, role){
+  const wrap=document.createElement('div');
+  wrap.className=`msg ${role}`;
+  const avatar=document.createElement('div');
+  avatar.className=`avatar ${role}`;
+  avatar.textContent = role==='user'?'U':'B';
+  const bubble=document.createElement('div');
+  bubble.className='bubble';
+  bubble.textContent=text;
+  wrap.appendChild(avatar);
+  wrap.appendChild(bubble);
+  chat.appendChild(wrap);
+  chat.scrollTop = chat.scrollHeight;
+}
+
+function handleSend(){
+  const input=userInput.value.trim();
+  if(!input) return;
+  addMessage(input,'user');
+
+  let reply = respond(input);
+  if(reply==="まだ学習していません…"){
+    const taught=window.prompt("返事を学習させてください:","");
+    if(taught){
+      learn(input,taught);
+      reply=taught;
+    }
+  }
+
+  addMessage(reply,'bot');
+  userInput.value="";
+  userInput.focus();
+}
+
+sendBtn.addEventListener('click', handleSend);
+userInput.addEventListener('keypress', e => {if(e.key==='Enter') handleSend();});
+
+resetBtn.addEventListener('click', () => {
+  if(confirm('本当に学習データをリセットしますか？')){
+    memory=[];
+    localStorage.removeItem(STORAGE_KEY);
+    chat.innerHTML="";
+  }
+});
+
+document.getElementById("cs").innerText = JSON.stringify(memory, null, 2);
+
+</script>
+
+</body>
+</html>
