@@ -102,39 +102,30 @@
 <div id="cs"></div>
 <script>
 const STORAGE_KEY = "memory-v2";
+let memory = JSON.parse(localStorage.getItem(STORAGE_KEY)) || [];
 
-// 既存ストレージをロード
-let memory = JSON.parse(localStorage.getItem(STORAGE_KEY)) || [
-  { input: "こんにちは", norm: "こんにちは", replies: ["こんにちは！", "やあ！","こんにちは。","こんにちは、元気ですか？","こんにちは、今日はいい天気ですね。","こんにちは、いい日ですね。","こんにちは、お会いできてうれしいです。"] },
-  { input: "こんばんは", norm: "こんばんは", replies: ["こんばんは。", "こんばんは。星はきれいですか？"] },
-  { input: "元気ですか", norm: "元気ですか", replies: ["元気ですよ！", "まあまあです"] },
-  { input: "これ、やってくれる？", norm: "これ、やってくれる？", replies: ["もちろんです。お任せください。", "はい、任せてください。"] }
-];
+const pageTitle = "Artificial_intelligence"; // Wikipediaのページ名
+const url = `https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext&format=json&origin=*&titles=${pageTitle}`;
 
-// ---- 外部JSONを読み込んで追加 ----
-fetch("tatoeba_memory.json")
+fetch(url)
   .then(res => res.json())
   .then(data => {
-    memory = memory.concat(data);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(memory));
-    console.log("学習データ追加完了 (JSON)", memory.length);
+    const pages = data.query.pages;
+    const page = Object.values(pages)[0];
+    if (page && page.extract) {
+      // 文章を改行で分割して memory に追加
+      const sentences = page.extract.split(/\.\s+/).filter(s => s.trim());
+      const wikiData = sentences.map(s => ({
+        input: s.trim(),
+        norm: s.trim().toLowerCase().replace(/[.,!?]/g, ""),
+        replies: [s.trim()]
+      }));
+      memory = memory.concat(wikiData);
+      localStorage.setItem(STORAGE_KEY, JSON.stringify(memory));
+      console.log("Wikipediaデータ追加完了", memory.length);
+    }
   })
-  .catch(err => console.error("読み込み失敗", err));
-
-// ---- Tatoeba APIを呼び出して追加 ----
-fetch("https://tatoeba.org/en/api_v0/search?query=hello&from=eng&to=und")
-  .then(res => res.json())
-  .then(json => {
-    const data = json.results.map(r => ({
-      input: r.text,
-      norm: r.text.toLowerCase().replace(/[.,!?]/g,""),
-      replies: [r.text]
-    }));
-    memory = memory.concat(data);
-    localStorage.setItem(STORAGE_KEY, JSON.stringify(memory));
-    console.log("学習データ追加完了 (API)", memory.length);
-  })
-  .catch(err => console.error("API読み込み失敗", err));
+  .catch(err => console.error("Wikipedia読み込み失敗", err));
 
 const SIMILARITY_THRESHOLD = 0.60;
 document.getElementById('threshView').textContent = SIMILARITY_THRESHOLD.toFixed(2);
@@ -269,3 +260,4 @@ document.getElementById("cs").innerText = JSON.stringify(memory, null, 2);
 
 </body>
 </html>
+
